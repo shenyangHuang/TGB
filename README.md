@@ -34,14 +34,16 @@ Overview of the Temporal Graph Benchmark (TGB) pipeline:
 
 ### Announcements
 
-**Excited to announce TGB 2.0, has been presented at NeurIPS 2024 Datasets and Benchmarks Track**
+**TGB has been integrated into mlx-graphs, the PyG-like library to run GNNs efficiently on Macs, for more details, you can see [the PR here](https://github.com/mlx-graphs/mlx-graphs/pull/218)**
 
-See our [camera ready version](https://openreview.net/forum?id=EADRzNJFn1#discussion) and [arXiv version](https://arxiv.org/abs/2307.01026) for details. Please [install locally](https://tgb.complexdatalab.com/docs/home/) first. We welcome your feedback and suggestions. 
+<!-- **Excited to announce TGB 2.0, has been presented at NeurIPS 2024 Datasets and Benchmarks Track**
 
+See our [camera ready version](https://openreview.net/forum?id=EADRzNJFn1#discussion) and [arXiv version](https://arxiv.org/abs/2307.01026) for details. Please [install locally](https://tgb.complexdatalab.com/docs/home/) first. We welcome your feedback and suggestions.  -->
 
+<!-- 
 **Excited to announce TGX, a companion package for analyzing temporal graphs in WSDM 2024 Demo Track**
 
-TGX supports all TGB datasets and provides numerous temporal graph visualization plots and statistics out of the box. See our paper: [Temporal Graph Analysis with TGX](https://arxiv.org/abs/2402.03651) and [TGX website](https://complexdata-mila.github.io/TGX/).
+TGX supports all TGB datasets and provides numerous temporal graph visualization plots and statistics out of the box. See our paper: [Temporal Graph Analysis with TGX](https://arxiv.org/abs/2402.03651) and [TGX website](https://complexdata-mila.github.io/TGX/). -->
 
 <!-- **Excited to announce that TGB has been accepted to NeurIPS 2023 Datasets and Benchmarks Track**
 
