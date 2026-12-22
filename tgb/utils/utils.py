@@ -52,15 +52,17 @@ def add_inverse_quadruples(df: pd.DataFrame) -> pd.DataFrame:
     all_weights = np.concatenate([weights, weights])
     all_edge_types = np.concatenate([edge_type, inv_edge_type])
 
+    order = np.argsort(all_timestamps, kind="stable")
+
     return pd.DataFrame(
             {
-                "u": all_sources,
-                "i": all_destinations,
-                "ts": all_timestamps,
+                "u": all_sources[order],
+                "i": all_destinations[order],
+                "ts": all_timestamps[order],
                 "label": np.ones(all_timestamps.shape[0]),
-                "idx": all_edge_idxs,
-                "w": all_weights,
-                "edge_type": all_edge_types,
+                "idx": all_edge_idxs[order],
+                "w": all_weights[order],
+                "edge_type": all_edge_types[order],
             }
         )
 
@@ -78,7 +80,8 @@ def add_inverse_quadruples_np(quadruples: np.array,
     inverse_quadruples = quadruples[:, [2, 1, 0, 3]]
     inverse_quadruples[:, 1] = inverse_quadruples[:, 1] + num_rels  # we also need inverse quadruples
     all_quadruples = np.concatenate((quadruples[:,0:4], inverse_quadruples))
-    return all_quadruples
+    order = np.argsort(all_quadruples[:, 3], kind="stable")
+    return all_quadruples[order]
 
 
 def add_inverse_quadruples_pyg(data: TemporalData, num_rels:int=-1) -> list:
@@ -94,12 +97,14 @@ def add_inverse_quadruples_pyg(data: TemporalData, num_rels:int=-1) -> list:
     edge_type = data.edge_type #relation
     num_rels = torch.max(edge_type).item() + 1
     inv_type = edge_type + num_rels
-    all_data = TemporalData(src=torch.cat([head, tail]), 
-                            dst=torch.cat([tail, head]), 
-                            t=torch.cat([timestamp, timestamp.clone()]), 
-                            edge_type=torch.cat([edge_type, inv_type]), 
-                            msg=torch.cat([msg, msg.clone()]),
-                            y = torch.cat([data.y, data.y.clone()]),)
+    all_t = torch.cat([timestamp, timestamp.clone()])
+    order = torch.argsort(all_t, stable=True)
+    all_data = TemporalData(src=torch.cat([head, tail])[order],
+                            dst=torch.cat([tail, head])[order],
+                            t=all_t[order],
+                            edge_type=torch.cat([edge_type, inv_type])[order],
+                            msg=torch.cat([msg, msg.clone()])[order],
+                            y=torch.cat([data.y, data.y.clone()])[order],)
     return all_data
 
 

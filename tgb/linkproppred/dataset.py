@@ -364,11 +364,18 @@ class LinkPropPredDataset(object):
 
         #* design choice, only stores the original edges not the inverse relations on disc
         if ("tkgl" in self.name):
+            orig_ts = np.array(df["ts"])
             df = add_inverse_quadruples(df)
+            if edge_feat is not None and len(edge_feat) == len(orig_ts):
+                order = np.argsort(np.concatenate([orig_ts, orig_ts]), kind="stable")
+                edge_feat = np.concatenate([edge_feat, edge_feat], axis=0)[order]
 
         sources = np.array(df["u"])
         destinations = np.array(df["i"])
         timestamps = np.array(df["ts"])
+        assert np.all(np.diff(timestamps) >= 0), (
+            f"Timestamps for dataset '{self.name}' are not sorted in non-decreasing order."
+        )
         edge_idxs = np.array(df["idx"])
         weights = np.array(df["w"])
         edge_label = np.ones(len(df))  # should be 1 for all pos edges
