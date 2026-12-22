@@ -455,66 +455,31 @@ def generate_aggregate_labels(fname: str, outname: str, days: int = 7):
 
 
 def main():
+    import argparse
 
-    """
-    processing token types
-    """
-    # fname = "ERC20_token_network.csv"
-    # #analyze_token_frequency(fname)
-
-    # token_file = "token_list.csv"
-    # outname = "filtered_token_edgelist.csv"
-
-    #! filter by token frequency
-    # filter_edgelist(token_file, fname, outname)
-    # #print_csv(fname)
-    # #analyze_csv(fname)
-
-    """
-    processing node dict
-    """
-    # fname = "filtered_token_edgelist.csv"
-    # #! filter by node frequency
-    # node_dict = count_node_freq(fname, filter_size=100)
-    # store_node_list(node_dict, "node_list.csv")
-    # #store_token_address(node_dict, "node_list.csv", topk=0)
-
-    # outname = "tgbl-token-edgelist_100.csv"
-    # filter_by_node(node_dict, fname, outname)
-    # analyze_token_frequency('tgbl-token-edgelist_100.csv')
-
-
-    #! converting user-user graph to user-token bipartite graph
-    # out_name = "tgbl-token_edgelist.csv"
-    # node_dict = load_node_dict("node_list.csv")
-    # to_bipartite('tgbl-token-edgelist_100.csv', out_name, node_dict)
-    # analyze_csv(out_name)
-
-
-    #! convert datetime to seconds
-    #convert_2_sec("tgbl-token_edgelist_old.csv", "tgbn-token_edgelist.csv")
-
-
-    #! sort the timestamps in the edgelist
-    # fname = "tgbn-token_edgelist.csv"
-    # outname = "tgbn-token_edgelist_sorted.csv"
-    # sort_edgelist_by_time(fname, outname)
-
-
-
-    #! generate node labels
-    edgefile = "tgbn-token_edgelist.csv"
-    outfile = "tgbn-token_node_labels.csv"
-    days = 7
-    generate_aggregate_labels(edgefile, outfile, days=days)
-
-
-
-
-
-    
-
-
+    parser = argparse.ArgumentParser(
+        description="Generate v2 sliding-window node labels for tgbn-token."
+    )
+    parser.add_argument(
+        "--in",
+        dest="in_file",
+        default="tgb/datasets/tgbn_token/tgbn-token_edgelist.csv",
+        help="Path to input tgbn-token edgelist CSV",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_file",
+        default="tgb/datasets/tgbn_token/tgbn-token_node_labels_v2.csv",
+        help="Path to output v2 node labels CSV",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Sliding window length in days (default: 7)",
+    )
+    args = parser.parse_args()
+    generate_aggregate_labels(args.in_file, args.out_file, days=args.days)
 
 
 if __name__ == "__main__":

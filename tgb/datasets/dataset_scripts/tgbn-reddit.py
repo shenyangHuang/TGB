@@ -284,51 +284,31 @@ def generate_aggregate_labels(fname: str, outname: str, days: int = 7):
 
 
 def main():
-    # #? see redditcomments.py for the extraction from the raw files
+    import argparse
 
-    #! combine edgelist and edge feat file check if the edge_id matches
-    # edgefname = "redditcomments_edgelist_2008_2010.csv"
-    # featfname = "redditcomments_edgefeat_2008_2010.csv"
-    # outname = "subreddits_edgelist.csv"
-    # combine_edgelist_edgefeat2subreddits(edgefname, featfname, outname)
-
-    #! remove all edges missing user
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_edgelist_filtered.csv"
-    # remove_missing_user(fname,
-    #                     outname)
-
-    #! should clean subreddits first, frequency count of reddits
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_edgelist_filter.csv"
-    # subreddit_count, node_count = filter_subreddits(fname)
-    # threshold = 1000 #200 #100
-    # clean_edgelist_reddits(fname, subreddit_count, outname, threshold=threshold)
-
-
-    #! filter out nodes with low frequency frequency count of nodes
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_edgelist_clean.csv"
-    # subreddit_count, node_count = filter_subreddits(fname)
-    # threshold = 1000
-    # clean_edgelist(fname, node_count, outname, threshold=threshold)
-    # print ("finish cleaning")
-
-    #! generate aggregate labels, the label for each day is shifted by 1 day as it uses the edges from today
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_node_labels.csv"
-    # generate_aggregate_labels(fname, outname, days=7)
-
-    #! analyze the extracted csv
-    fname = "subreddits_edgelist.csv"
-    analyze_csv(fname)
-
-
-    
-    # #! generate daily node labels
-    # outname = 'subreddits_daily_labels.csv'
-    # fname = "subreddits_edgelist.csv"
-    # generate_daily_node_labels(fname,outname)
+    parser = argparse.ArgumentParser(
+        description="Generate v2 sliding-window node labels for tgbn-reddit."
+    )
+    parser.add_argument(
+        "--in",
+        dest="in_file",
+        default="tgb/datasets/tgbn_reddit/tgbn-reddit_edgelist.csv",
+        help="Path to input tgbn-reddit edgelist CSV",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_file",
+        default="tgb/datasets/tgbn_reddit/tgbn-reddit_node_labels_v2.csv",
+        help="Path to output v2 node labels CSV",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Sliding window length in days (default: 7)",
+    )
+    args = parser.parse_args()
+    generate_aggregate_labels(args.in_file, args.out_file, days=args.days)
 
 
 if __name__ == "__main__":
