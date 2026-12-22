@@ -1,4 +1,5 @@
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, Iterator, List
+from collections import deque
 import os
 import os.path as osp
 import numpy as np
@@ -13,6 +14,7 @@ from tgb.utils.info import (
     DATA_NUM_CLASSES,
     DATA_VERSION_DICT,
     DATA_EVAL_METRIC_DICT,
+    DATA_LABEL_WINDOW_DICT,
     BColors,
 )
 from tgb.utils.utils import save_pkl, load_pkl, vprint
@@ -24,6 +26,47 @@ from tgb.utils.pre_process import (
     load_trade_label_dict,
     load_edgelist_trade,
 )
+
+
+CACHE_FORMAT_VERSION = 2
+
+
+def normalize_token_edge_feat(edge_feat: np.ndarray, eps: float = 1e-12) -> np.ndarray:
+    r"""
+    Apply log normalization to tgbn-token edge weights (column 0) in one place,
+    guarding against non-positive weights (w <= 0) to avoid -inf / NaN.
+    """
+    edge_feat = np.asarray(edge_feat, dtype=np.float64).copy()
+    edge_feat[:, 0] = np.log(np.maximum(edge_feat[:, 0], eps))
+    return edge_feat
+
+
+class LabelReleaseQueue:
+    r"""
+    Buffers ground-truth node labels and only releases them to label-based
+    methods (e.g., Persistent Forecast, EMA / MovingAverage, label-memory
+    models) once their label window [ts, ts + label_window) has closed.
+    """
+
+    def __init__(self, label_window: int) -> None:
+        self.label_window = int(label_window)
+        self._queue: deque = deque()
+
+    def enqueue(self, ts: int, node_ids: np.ndarray, labels: np.ndarray) -> None:
+        self._queue.append((int(ts), node_ids, labels))
+
+    def release_ready(self, cur_t: int) -> List[Tuple[int, np.ndarray, np.ndarray]]:
+        r"""
+        Pop and return all queued (ts, node_ids, labels) whose window has closed
+        by `cur_t`, i.e., `ts + label_window <= cur_t`.
+        """
+        ready = []
+        while self._queue and (self._queue[0][0] + self.label_window <= cur_t):
+            ready.append(self._queue.popleft())
+        return ready
+
+    def clear(self) -> None:
+        self._queue.clear()
 
 
 class NodePropPredDataset(object):
@@ -184,20 +227,18 @@ class NodePropPredDataset(object):
             df: pandas data frame storing the temporal edge list
             node_label_dict: dictionary with key as timestamp and item as dictionary of node labels
         """
-        OUT_DF = self.root + "/" + "ml_{}.pkl".format(self.name)
-        OUT_NODE_DF = self.root + "/" + "ml_{}_node.pkl".format(self.name)
-        OUT_LABEL_DF = self.root + "/" + "ml_{}_label.pkl".format(self.name)
-        OUT_EDGE_FEAT = self.root + "/" + "ml_{}.pkl".format(self.name + "_edge")
+        version = int(DATA_VERSION_DICT.get(self.name, 1))
+        cache_tag = f"v{version}_c{CACHE_FORMAT_VERSION}"
+        OUT_DF = self.root + "/" + f"ml_{self.name}_{cache_tag}.pkl"
+        OUT_NODE_DF = self.root + "/" + f"ml_{self.name}_{cache_tag}_node.pkl"
+        OUT_LABEL_DF = self.root + "/" + f"ml_{self.name}_{cache_tag}_label.pkl"
+        OUT_EDGE_FEAT = self.root + "/" + f"ml_{self.name}_{cache_tag}_edge.pkl"
 
         # * logic for large datasets, as node label file is too big to store on disc
         if self.name == "tgbn-reddit" or self.name == "tgbn-token":
-            if osp.exists(OUT_DF) and osp.exists(OUT_NODE_DF) and osp.exists(OUT_EDGE_FEAT):
+            if osp.exists(OUT_DF) and osp.exists(OUT_NODE_DF) and osp.exists(OUT_EDGE_FEAT) and osp.exists(OUT_LABEL_DF):
                 df = pd.read_pickle(OUT_DF)
                 edge_feat = load_pkl(OUT_EDGE_FEAT)
-                if (self.name == "tgbn-token"):
-                    #! taking log normalization for numerical stability
-                    vprint ("applying log normalization for weights in tgbn-token")
-                    edge_feat[:,0] = np.log(edge_feat[:,0])
                 node_ids = load_pkl(OUT_NODE_DF)
                 labels_dict = load_pkl(OUT_LABEL_DF)
                 node_label_dict = load_label_dict(
@@ -221,6 +262,8 @@ class NodePropPredDataset(object):
                 df, edge_feat, node_ids, labels_dict = load_edgelist_token(
                     self.meta_dict["fname"], label_size=self._num_classes
                 )
+                vprint("applying log normalization for weights in tgbn-token")
+                edge_feat = normalize_token_edge_feat(edge_feat)
             elif self.name == "tgbn-genre":
                 df, edge_feat, node_ids, labels_dict = load_edgelist_datetime(
                     self.meta_dict["fname"], label_size=self._num_classes
@@ -356,6 +399,62 @@ class NodePropPredDataset(object):
             return (label_ts, node_ids, node_labels)
         else:
             return None
+
+    def iter_label_steps(
+        self,
+        batch_t: np.ndarray,
+    ) -> Iterator[Tuple[np.ndarray, Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]]]]:
+        r"""
+        Leak-free label scheduler for a batch of edge timestamps `batch_t`.
+
+        For each label timestamp `ts <= batch_t[-1]`, yields:
+            `(pre_mask, label_tuple)`
+        where `pre_mask` selects only the not-yet-consumed edges in the batch
+        with `t < ts`. After all label timestamps up to `batch_t[-1]` have been
+        yielded, yields `(remaining_mask, None)` if any edges remain in the batch.
+        """
+        batch_t = np.asarray(batch_t)
+        if batch_t.shape[0] == 0:
+            return
+        batch_end = int(batch_t[-1])
+        consumed = np.zeros(batch_t.shape[0], dtype=bool)
+
+        while (
+            self.label_ts_idx < self.label_ts.shape[0]
+            and int(self.label_ts[self.label_ts_idx]) <= batch_end
+        ):
+            ts = int(self.label_ts[self.label_ts_idx])
+            pre_mask = (~consumed) & (batch_t < ts)
+            consumed |= pre_mask
+            label_tuple = self.find_next_labels_batch(ts)
+            yield pre_mask, label_tuple
+
+        remaining_mask = ~consumed
+        if np.any(remaining_mask):
+            yield remaining_mask, None
+
+    def flush_remaining_labels(
+        self,
+        max_t: Optional[int] = None,
+    ) -> Iterator[Tuple[np.ndarray, np.ndarray, np.ndarray]]:
+        r"""
+        Yield any remaining label batches (up to `max_t` if provided, else all
+        remaining) so the final label timestamp of a split is never dropped.
+        """
+        while self.label_ts_idx < self.label_ts.shape[0]:
+            ts = int(self.label_ts[self.label_ts_idx])
+            if max_t is not None and ts > max_t:
+                break
+            label_tuple = self.find_next_labels_batch(ts)
+            if label_tuple is not None:
+                yield label_tuple
+
+    @property
+    def label_window(self) -> int:
+        r"""
+        Length of the label aggregation window in dataset timestamp units.
+        """
+        return DATA_LABEL_WINDOW_DICT[self.name]
 
     def reset_label_time(self) -> None:
         r"""

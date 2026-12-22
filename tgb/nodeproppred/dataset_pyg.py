@@ -188,6 +188,44 @@ class PyGNodePropPredDataset(InMemoryDataset):
         )
         return data
 
+    @property
+    def label_window(self) -> int:
+        """
+        Length of the label aggregation window in dataset timestamp units.
+        """
+        return self.dataset.label_window
+
+    def iter_label_steps(self, batch_t: torch.Tensor):
+        """
+        PyG wrapper around `NodePropPredDataset.iter_label_steps`.
+
+        Yields `(pre_mask, label_tuple)` where `pre_mask` is a boolean torch
+        tensor on `batch_t.device` selecting only edges with `t < label_ts`,
+        and `label_tuple` is `(label_ts, label_srcs, labels)` as torch tensors
+        (or `None` for the trailing edges after the last label in the batch).
+        """
+        batch_t_np = batch_t.detach().cpu().numpy()
+        for pre_mask_np, label_tuple in self.dataset.iter_label_steps(batch_t_np):
+            pre_mask = torch.from_numpy(pre_mask_np).to(batch_t.device)
+            if label_tuple is None:
+                yield pre_mask, None
+            else:
+                label_ts = torch.from_numpy(label_tuple[0]).long()
+                label_srcs = torch.from_numpy(label_tuple[1]).long()
+                labels = torch.from_numpy(label_tuple[2]).to(torch.float32)
+                yield pre_mask, (label_ts, label_srcs, labels)
+
+    def flush_remaining_labels(self, max_t: Optional[int] = None):
+        """
+        PyG wrapper around `NodePropPredDataset.flush_remaining_labels`.
+        """
+        for label_ts, label_srcs, labels in self.dataset.flush_remaining_labels(max_t=max_t):
+            yield (
+                torch.from_numpy(label_ts).long(),
+                torch.from_numpy(label_srcs).long(),
+                torch.from_numpy(labels).to(torch.float32),
+            )
+
     def reset_label_time(self) -> None:
         """
         reset the pointer for the node labels, should be done per epoch

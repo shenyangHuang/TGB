@@ -228,61 +228,59 @@ def generate_daily_node_labels(
 #! note that the edgelist are not sorted by users then by time, should keep multiple users when aggregating
 def generate_aggregate_labels(fname: str, outname: str, days: int = 7):
     """
-    aggregate the genres over a number of days,  as specified by days
-    prediction should always be at the first second of the day
-    #! daily labels are always shifted by 1 day
-    """
+    Generate v2 sliding-window node labels over a full `days`-day horizon
+    [ts, ts + days * 86400) stepped by 1 day.
 
-    ts_prev = 0
+    Each label emitted at timestamp `ts_d = ts_start + d * DAY_IN_SEC`
+    aggregates all edges in `[ts_d, ts_d + days * DAY_IN_SEC)` per user and
+    normalizes weights to sum to 1.
+    """
+    from collections import defaultdict
 
     DAY_IN_SEC = 86400
-    timespan = days * DAY_IN_SEC
+    day_buckets = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    ts_start = None
+    max_day = 0
 
-    user_dict = {}
+    with open(fname, "r") as csv_file:
+        csv_reader = csv.reader(csv_file, delimiter=",")
+        next(csv_reader, None)  # skip header
+        for row in csv_reader:
+            ts = int(row[0])
+            user = row[1]
+            subreddit = row[2]
+            w = float(row[3])
+            if ts_start is None:
+                ts_start = ts
+            day_idx = (ts - ts_start) // DAY_IN_SEC
+            if day_idx > max_day:
+                max_day = day_idx
+            day_buckets[day_idx][user][subreddit] += w
 
-    # ts, src, subreddit, num_words, score
-    with open(outname, "w") as outf:
+    with open(outname, "w", newline="") as outf:
         write = csv.writer(outf)
         fields = ["ts", "user", "subreddit", "weight"]
         write.writerow(fields)
 
-        with open(fname, "r") as csv_file:
-            csv_reader = csv.reader(csv_file, delimiter=",")
-            line_count = 0
-            # ts, src, subreddit, num_words, score
-            for row in csv_reader:
-                if line_count == 0:
-                    line_count += 1
-                else:
-                    ts = int(row[0])
-                    user = row[1]
-                    subreddit = row[2]
-                    w = int(row[3])
-                    if line_count == 1:
-                        ts_prev = ts
+        if ts_start is None:
+            return
 
-                    if (ts - ts_prev) > timespan:
-                        for user in user_dict:
-                            total = sum(user_dict[user].values())
-                            subreddit_dict = {
-                                k: v / total for k, v in user_dict[user].items()
-                            }
-                            for subreddit, w in subreddit_dict.items():
-                                write.writerow(
-                                    [ts_prev + DAY_IN_SEC, user, subreddit, w]
-                                )
-                        user_dict = {}
-                        ts_prev = ts_prev + DAY_IN_SEC  #! move label to the next day
-                    else:
-                        if user in user_dict:
-                            if subreddit in user_dict[user]:
-                                user_dict[user][subreddit] += w
-                            else:
-                                user_dict[user][subreddit] = w
-                        else:
-                            user_dict[user] = {}
-                            user_dict[user][subreddit] = w
-                    line_count += 1
+        for d in range(0, max_day - days + 2):
+            window_users = defaultdict(lambda: defaultdict(float))
+            for k in range(d, d + days):
+                if k not in day_buckets:
+                    continue
+                for user, subs in day_buckets[k].items():
+                    for subreddit, w in subs.items():
+                        window_users[user][subreddit] += w
+
+            label_ts = ts_start + d * DAY_IN_SEC
+            for user, subs in window_users.items():
+                total = sum(subs.values())
+                if total <= 0:
+                    continue
+                for subreddit, w in subs.items():
+                    write.writerow([label_ts, user, subreddit, w / total])
 
 
 def main():

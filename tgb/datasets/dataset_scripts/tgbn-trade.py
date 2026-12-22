@@ -93,7 +93,10 @@ def normalize_edgelist(fname: str, outname: str):
 
 def generate_aggregate_labels(fname: str, outname: str):
     """
-    aggregate the node label for next year
+    Generate yearly node labels for tgbn-trade (label window = 1 year).
+    For each year `ts > ts_init`, the label at timestamp `ts` is the trade
+    distribution during year `ts`; models must only observe edges with `t < ts`
+    before predicting year `ts`.
     """
 
     ts_init = 1986

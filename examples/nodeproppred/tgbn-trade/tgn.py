@@ -126,37 +126,17 @@ def train():
 
     for batch in train_loader:
         batch = batch.to(device)
-        optimizer.zero_grad()
         src, dst, t, msg = batch.src, batch.dst, batch.t, batch.msg
 
-        query_t = batch.t[-1]
-        # check if this batch moves to the next day
-        if query_t > label_t:
-            # find the node labels from the past day
-            label_tuple = dataset.get_node_label(query_t)
-            label_ts, label_srcs, labels = (
-                label_tuple[0],
-                label_tuple[1],
-                label_tuple[2],
-            )
-            label_t = dataset.get_label_time()
-            label_srcs = label_srcs.to(device)
+        for pre_mask, label_tuple in dataset.iter_label_steps(t):
+            # Process only edges strictly before the label timestamp (or remaining edges)
+            process_edges(src[pre_mask], dst[pre_mask], t[pre_mask], msg[pre_mask])
+            if label_tuple is None:
+                continue
 
-            # Process all edges that are still in the past day
-            previous_day_mask = batch.t < label_t
-            process_edges(
-                src[previous_day_mask],
-                dst[previous_day_mask],
-                t[previous_day_mask],
-                msg[previous_day_mask],
-            )
-            # Reset edges to be the edges from tomorrow so they can be used later
-            src, dst, t, msg = (
-                src[~previous_day_mask],
-                dst[~previous_day_mask],
-                t[~previous_day_mask],
-                msg[~previous_day_mask],
-            )
+            optimizer.zero_grad()
+            label_ts, label_srcs, labels = label_tuple
+            label_srcs = label_srcs.to(device)
 
             """
             modified for node property prediction
@@ -199,9 +179,8 @@ def train():
             loss.backward()
             optimizer.step()
             total_loss += float(loss.detach())
+            memory.detach()
 
-        # Update memory and neighbor loader with ground-truth state.
-        process_edges(src, dst, t, msg)
         memory.detach()
 
     metric_dict = {
@@ -224,34 +203,13 @@ def test(loader):
         batch = batch.to(device)
         src, dst, t, msg = batch.src, batch.dst, batch.t, batch.msg
 
-        query_t = batch.t[-1]
-        if query_t > label_t:
-            label_tuple = dataset.get_node_label(query_t)
+        for pre_mask, label_tuple in dataset.iter_label_steps(t):
+            process_edges(src[pre_mask], dst[pre_mask], t[pre_mask], msg[pre_mask])
             if label_tuple is None:
-                break
-            label_ts, label_srcs, labels = (
-                label_tuple[0],
-                label_tuple[1],
-                label_tuple[2],
-            )
-            label_t = dataset.get_label_time()
-            label_srcs = label_srcs.to(device)
+                continue
 
-            # Process all edges that are still in the past day
-            previous_day_mask = batch.t < label_t
-            process_edges(
-                src[previous_day_mask],
-                dst[previous_day_mask],
-                t[previous_day_mask],
-                msg[previous_day_mask],
-            )
-            # Reset edges to be the edges from tomorrow so they can be used later
-            src, dst, t, msg = (
-                src[~previous_day_mask],
-                dst[~previous_day_mask],
-                t[~previous_day_mask],
-                msg[~previous_day_mask],
-            )
+            label_ts, label_srcs, labels = label_tuple
+            label_srcs = label_srcs.to(device)
 
             """
             modified for node property prediction
@@ -288,10 +246,8 @@ def test(loader):
             total_score += score
             num_label_ts += 1
 
-        process_edges(src, dst, t, msg)
-
     metric_dict = {}
-    metric_dict[eval_metric] = total_score / num_label_ts
+    metric_dict[eval_metric] = total_score / num_label_ts if num_label_ts > 0 else 0.0
     return metric_dict
 
 

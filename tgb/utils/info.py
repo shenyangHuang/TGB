@@ -127,3 +127,12 @@ DATA_NUM_CLASSES = {
     "tgbn-reddit": 698,
     "tgbn-token": 1001,
 }
+
+# Prediction horizon / label window in dataset timestamp units
+# (years for tgbn-trade; seconds for daily datasets with 7-day v2 windows)
+DATA_LABEL_WINDOW_DICT = {
+    "tgbn-trade": 1,
+    "tgbn-genre": 7 * 86400,
+    "tgbn-reddit": 7 * 86400,
+    "tgbn-token": 7 * 86400,
+}

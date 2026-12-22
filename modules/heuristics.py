@@ -23,6 +23,14 @@ class PersistantForecaster:
 
 
 class MovingAverage:
+    r"""
+    Exponential Moving Average (EMA) baseline for node property prediction.
+
+    Maintains a per-node running estimate updated as:
+        ema_new = (ema_old * (window - 1) + label) / window
+    which corresponds to an EMA with smoothing factor alpha = 1 / window.
+    """
+
     def __init__(self, num_class, window=7):
         self.dict = {}
         self.num_class = num_class
