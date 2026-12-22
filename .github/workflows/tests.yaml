@@ -36,7 +36,7 @@ jobs:
         # without its heavy / pinned runtime extras (dgl, ray, ...), then tooling.
         # --system targets the interpreter selected by setup-python above.
         run: |
-          uv pip install --system numpy pandas scikit-learn requests clint tqdm torch torch-geometric
+          uv pip install --system numpy pandas scikit-learn requests clint tqdm "torch<2.15" torch-geometric
           uv pip install --system -e . --no-deps
           uv pip install --system pytest pytest-mock
 
