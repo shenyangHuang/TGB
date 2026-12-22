@@ -33,6 +33,15 @@ from tgb.utils.utils import save_results
 # ==================
 # ==================
 
+def make_batches(ts, bs):
+    """(start, end) ranges of at most bs edges that never cross a timestamp boundary."""
+    cuts = np.flatnonzero(np.diff(ts)) + 1
+    bounds = np.concatenate(([0], cuts, [len(ts)]))
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        for s in range(a, b, bs):
+            yield s, min(s + bs, b)
+
+
 def test(data, test_mask, neg_sampler, split_mode):
     r"""
     Evaluated the dynamic link prediction
@@ -46,19 +55,38 @@ def test(data, test_mask, neg_sampler, split_mode):
     Returns:
         perf_metric: the result of the performance evaluation
     """
-    num_batches = math.ceil(len(data['sources'][test_mask]) / BATCH_SIZE)
-    perf_list = []
-    hits_list = []
-    for batch_idx in tqdm(range(num_batches)):
-        start_idx = batch_idx * BATCH_SIZE
-        end_idx = min(start_idx + BATCH_SIZE, len(data['sources'][test_mask]))
-        pos_src, pos_dst, pos_t, pos_edge = (
-            data['sources'][test_mask][start_idx: end_idx],
-            data['destinations'][test_mask][start_idx: end_idx],
-            data['timestamps'][test_mask][start_idx: end_idx],
-            data['edge_type'][test_mask][start_idx: end_idx],
+    src_all = data['sources'][test_mask]
+    dst_all = data['destinations'][test_mask]
+    ts_all = data['timestamps'][test_mask]
+    et_all = data['edge_type'][test_mask]
+
+    # make sure the edges are sorted by timestamp, as required by the evaluation
+    if not np.all(np.diff(ts_all) >= 0):
+        order = np.argsort(ts_all, kind='stable')
+        src_all, dst_all = src_all[order], dst_all[order]
+        ts_all, et_all = ts_all[order], et_all[order]
+    assert np.all(np.diff(ts_all) >= 0), "split must be sorted by time"
+
+    perf_list, hits_list = [], []
+    buf_src, buf_dst, buf_t = [], [], []  # edges of the current timestamp, not yet in memory
+    cur_t = None
+
+    for start_idx, end_idx in tqdm(list(make_batches(ts_all, BATCH_SIZE))):
+        t = ts_all[start_idx]
+        if cur_t is not None and t > cur_t:  # reached a new timestamp: flush the old one
+            edgebank.update_memory(
+                np.concatenate(buf_src),
+                np.concatenate(buf_dst),
+                np.concatenate(buf_t),
+            )
+            buf_src, buf_dst, buf_t = [], [], []
+        cur_t = t
+
+        pos_src, pos_dst = src_all[start_idx:end_idx], dst_all[start_idx:end_idx]
+        pos_t, pos_edge = ts_all[start_idx:end_idx], et_all[start_idx:end_idx]
+        neg_batch_list = neg_sampler.query_batch(
+            pos_src, pos_dst, pos_t, pos_edge, split_mode=split_mode
         )
-        neg_batch_list = neg_sampler.query_batch(pos_src, pos_dst, pos_t, pos_edge, split_mode=split_mode)
         
         for idx, neg_batch in enumerate(neg_batch_list):
             query_src = np.array([int(pos_src[idx]) for _ in range(len(neg_batch) + 1)])
@@ -74,9 +102,18 @@ def test(data, test_mask, neg_sampler, split_mode):
             results = evaluator.eval(input_dict)
             perf_list.append(results[metric])
             hits_list.append(results['hits@10'])
-            
-        # update edgebank memory after each positive batch
-        edgebank.update_memory(pos_src, pos_dst, pos_t)
+
+        buf_src.append(pos_src)
+        buf_dst.append(pos_dst)
+        buf_t.append(pos_t)
+
+    # flush the last timestamp, since the memory carries over from val to test
+    if buf_src:
+        edgebank.update_memory(
+            np.concatenate(buf_src),
+            np.concatenate(buf_dst),
+            np.concatenate(buf_t),
+        )
 
     perf_metrics = float(np.mean(perf_list))
     perf_hits = float(np.mean(hits_list))
