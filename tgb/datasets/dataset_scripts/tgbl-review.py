@@ -58,7 +58,7 @@ def sort_edgelist(fname: str, outname: str):
                     line_count += 1
 
         ts_list = np.array(ts_list)
-        idx = np.argsort(ts_list)
+        idx = np.argsort(ts_list, kind="stable")
         idx = idx.tolist()
 
         line_list_out = []

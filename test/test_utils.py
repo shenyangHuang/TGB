@@ -7,6 +7,7 @@ import pytest
 
 from tgb.utils.utils import (
     add_inverse_quadruples,
+    add_inverse_quadruples_np,
     find_nearest,
     load_pkl,
     save_pkl,
@@ -42,18 +43,47 @@ def test_add_inverse_quadruples_doubles_and_offsets():
     )
     out = add_inverse_quadruples(df)
 
-    # two originals + two inverses
+    # two originals + two inverses, stably sorted by timestamp (forward before inverse)
     assert len(out) == 4
-    num_rels = df["edge_type"].nunique()  # == 2
-
-    orig, inv = out.iloc[:2], out.iloc[2:]
-    # inverse relation ids are offset by num_rels
-    assert list(inv["edge_type"]) == [t + num_rels for t in df["edge_type"]]
-    # inverse swaps source and destination
-    assert list(inv["u"]) == list(df["i"])
-    assert list(inv["i"]) == list(df["u"])
-    # labels column added, all ones
+    assert np.all(np.diff(out["ts"].to_numpy()) >= 0)
+    assert list(out["ts"]) == [0, 0, 1, 1]
+    assert list(out["u"]) == [0, 2, 1, 3]
+    assert list(out["i"]) == [2, 0, 3, 1]
+    assert list(out["edge_type"]) == [0, 2, 1, 3]
     assert set(out["label"]) == {1.0}
+
+
+def test_add_inverse_quadruples_tie_order():
+    """Within a timestamp, all forward edges precede inverse edges in original order."""
+    df = pd.DataFrame(
+        {
+            "u": [10, 20, 30],
+            "i": [11, 21, 31],
+            "ts": [5, 5, 10],
+            "idx": [0, 1, 2],
+            "w": [1.0, 2.0, 3.0],
+            "edge_type": [0, 1, 0],
+        }
+    )
+    out = add_inverse_quadruples(df)
+    assert list(out["ts"]) == [5, 5, 5, 5, 10, 10]
+    assert list(out["u"]) == [10, 20, 11, 21, 30, 31]
+    assert list(out["i"]) == [11, 21, 10, 20, 31, 30]
+    assert list(out["edge_type"]) == [0, 1, 2, 3, 0, 2]
+
+
+def test_add_inverse_quadruples_np_sorted():
+    quads = np.array([[0, 0, 2, 10], [1, 1, 3, 20]])
+    out = add_inverse_quadruples_np(quads, num_rels=2)
+    expected = np.array(
+        [
+            [0, 0, 2, 10],
+            [2, 2, 0, 10],
+            [1, 1, 3, 20],
+            [3, 3, 1, 20],
+        ]
+    )
+    assert np.array_equal(out, expected)
 
 
 def test_add_inverse_quadruples_requires_edge_type():
