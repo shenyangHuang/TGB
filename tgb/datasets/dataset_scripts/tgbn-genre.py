@@ -177,133 +177,92 @@ def load_genre_dict(
     return genre_dict
 
 
-def generate_daily_node_labels(fname: str):
+def generate_daily_node_labels(fname: str, outname: str = "daily_labels.csv"):
     r"""
-    read a temporal edgelist
-    node label = fav genre in this day
-    generate the node label for each day for each user
-    Note: only genres from the genre_list are considered
-
-    user_000001,2006-08-13 14:59:59+00:00,"['electronic', 0.5319148936170213]"
-    user_000001,2006-08-13 14:59:59+00:00,"['alternative', 0.46808510638297873]"
-    user_000001,2006-08-13 15:36:22+00:00,"['electronic', 0.6410256410256411]"
-    user_000001,2006-08-13 15:36:22+00:00,"['chillout', 0.358974358974359]"
-    user_000001,2006-08-13 15:40:13+00:00,"['math rock', 1.0]"
-    user_000001,2006-08-15 13:41:18+00:00,"['electronica', 1.0]"
-    user_000001,2006-08-15 13:59:27+00:00,"['acid jazz', 0.3546099290780142]"
-    user_000001,2006-08-15 13:59:27+00:00,"['nu jazz', 0.3333333333333333]"
-    user_000001,2006-08-15 13:59:27+00:00,"['chillout', 0.3120567375886525]"
+    Read a temporal edgelist and aggregate genre weights per (user_id, calendar date).
+    Uses full `(year, month, day)` dates rather than day-of-month, and resets cleanly
+    per user.
     """
-    edgelist = open(fname, "r")
-    lines = list(edgelist.readlines())
-    edgelist.close()
+    from collections import defaultdict
 
-    format = "%Y-%m-%d %H:%M:%S"
-    day_dict = {}  # store the weights of genres on this day
-    cur_day = -1
+    fmt = "%Y-%m-%d %H:%M:%S"
+    daily = defaultdict(lambda: defaultdict(float))
 
-    with open("daily_labels.csv", "w") as outf:
-        write = csv.writer(outf)
-        fields = ["user_id", "year", "month", "day", "genre", "weight"]
-        write.writerow(fields)
-
-        # generate daily labels for users
-        for i in range(1, len(lines)):
-            vals = lines[i].split(",")
+    with open(fname, "r") as edgelist:
+        next(edgelist, None)  # skip header
+        for line in edgelist:
+            vals = line.split(",")
             user_id = vals[0]
-            time = vals[1][:-7]
-            date_object = datetime.datetime.strptime(time, format)
-            if i == 1:
-                cur_day = date_object.day
-
+            time_str = vals[1][:-7]
+            cur_date = datetime.datetime.strptime(time_str, fmt).date()
             genre = vals[2]
             w = float(vals[3].strip())
-            if date_object.day != cur_day:
-                #! normalize the weights in the day_dict to sum 1
-                # * remove normalization for future aggregation
-                # total = sum(day_dict.values())
-                # day_dict = {k: v / total for k, v in day_dict.items()}
+            daily[(user_id, cur_date)][genre] += w
 
-                #! user,time,genre,weight  # genres = # of weights
-                out = [
-                    user_id,
-                    str(date_object.year),
-                    str(date_object.month),
-                    str(date_object.day),
-                ]
-                for genre, w in day_dict.items():
-                    write.writerow(out + [genre] + [w])
-
-                cur_day = date_object.day
-                day_dict = {}
-            else:
-                if genre not in day_dict:
-                    day_dict[genre] = w
-                else:
-                    day_dict[genre] += w
-
-
-def generate_aggregate_labels(fname: str, days: int = 7):
-    """
-    aggregate the genres over a number of days,  as specified by days
-    #! current generation includes edges from the day of the label, thus the label should be set to be beginning of the day
-    prediction should always be at the first second of the day
-    """
-    edgelist = open(fname, "r")
-    lines = list(edgelist.readlines())
-    edgelist.close()
-    date_prev = 0
-
-    genre_dict = {}
-    user_prev = 0
-
-    # "user_id", "year", "month", "day", "genre", "weight"
-    with open(str(days) + "days_labels.csv", "w") as outf:
+    with open(outname, "w", newline="") as outf:
         write = csv.writer(outf)
         fields = ["user_id", "year", "month", "day", "genre", "weight"]
         write.writerow(fields)
 
-        for i in range(1, len(lines)):
-            vals = lines[i].split(",")
+        for (user_id, d) in sorted(daily.keys()):
+            out = [user_id, str(d.year), str(d.month), str(d.day)]
+            for genre, w in daily[(user_id, d)].items():
+                write.writerow(out + [genre, w])
+
+
+def generate_aggregate_labels(fname: str, days: int = 7, outname: Optional[str] = None):
+    """
+    Generate v2 sliding-window genre labels over a full `days`-day horizon
+    [d, d + days) per user, stepped by 1 day.
+
+    Resets cleanly per user and aggregates all daily records in [d, d + days)
+    before normalizing weights to sum to 1.
+    """
+    from collections import defaultdict
+
+    if outname is None:
+        outname = str(days) + "days_labels.csv"
+
+    user_daily = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    with open(fname, "r") as edgelist:
+        next(edgelist, None)  # skip header
+        for line in edgelist:
+            vals = line.split(",")
             user_id = vals[0]
-            year = int(vals[1])
-            month = int(vals[2])
-            day = int(vals[3])
+            d = date(int(vals[1]), int(vals[2]), int(vals[3]))
             genre = vals[4]
             w = float(vals[5])
-            if i == 1:
-                date_prev = date(year, month, day)
-                user_prev = user_id
+            user_daily[user_id][d][genre] += w
 
-            date_cur = date(year, month, day)
+    with open(outname, "w", newline="") as outf:
+        write = csv.writer(outf)
+        fields = ["user_id", "year", "month", "day", "genre", "weight"]
+        write.writerow(fields)
 
-            if user_id != user_prev:
-                date_prev = date(year, month, day)
-                user_prev = user_id
-
-            if (
-                date_cur - date_prev
-            ).days <= days:  #! this means that the date = [0,7] which includes the current day
-                if genre not in genre_dict:
-                    genre_dict[genre] = w
-                else:
-                    genre_dict[genre] += w
-            else:
-                # start a new week
-                # normalize the weight to sum 1
+        for user_id in sorted(user_daily.keys()):
+            dates = sorted(user_daily[user_id].keys())
+            if not dates:
+                continue
+            cur_d = dates[0]
+            end_d = dates[-1]
+            while cur_d <= end_d:
+                genre_dict = defaultdict(float)
+                for offset in range(days):
+                    d_k = cur_d + timedelta(days=offset)
+                    if d_k in user_daily[user_id]:
+                        for genre, w in user_daily[user_id][d_k].items():
+                            genre_dict[genre] += w
                 total = sum(genre_dict.values())
-                genre_dict = {k: v / total for k, v in genre_dict.items()}
-
-                out = [
-                    user_id,
-                    str(date_prev.year),
-                    str(date_prev.month),
-                    str(date_prev.day),
-                ]
-                for genre, w in genre_dict.items():
-                    write.writerow(out + [genre] + [w])
-                date_prev = date_prev + datetime.timedelta(days=1)
-                genre_dict = {}
+                if total > 0:
+                    out = [
+                        user_id,
+                        str(cur_d.year),
+                        str(cur_d.month),
+                        str(cur_d.day),
+                    ]
+                    for genre, w in genre_dict.items():
+                        write.writerow(out + [genre, w / total])
+                cur_d += timedelta(days=1)
 
 
 def most_frequent(List):
@@ -447,44 +406,89 @@ def sort_edgelist(fname, outname="sorted_lastfm_edgelist.csv"):
                 write.writerow([ts, user_id, genre, w])
 
 
+def generate_aggregate_labels_from_edgelist(fname: str, outname: str, days: int = 7):
+    """
+    Generate v2 sliding-window genre labels directly from the unix-timestamped
+    `tgbn-genre_edgelist.csv` (ts, user_id, genre, weight) over a full `days`-day
+    horizon [ts, ts + days * 86400) stepped by 1 day.
+    """
+    from collections import defaultdict
+
+    DAY_IN_SEC = 86400
+    day_buckets = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    ts_start = None
+    max_day = 0
+
+    with open(fname, "r") as csv_file:
+        csv_reader = csv.reader(csv_file, delimiter=",")
+        next(csv_reader, None)  # skip header
+        for row in csv_reader:
+            ts = int(float(row[0]))
+            user = row[1]
+            genre = row[2]
+            w = float(row[3])
+            if w <= 0:
+                continue
+            if ts_start is None:
+                ts_start = ts
+            day_idx = (ts - ts_start) // DAY_IN_SEC
+            if day_idx > max_day:
+                max_day = day_idx
+            day_buckets[day_idx][user][genre] += w
+
+    with open(outname, "w", newline="") as outf:
+        write = csv.writer(outf)
+        fields = ["ts", "user_id", "genre", "weight"]
+        write.writerow(fields)
+
+        if ts_start is None:
+            return
+
+        for d in range(0, max_day - days + 2):
+            window_users = defaultdict(lambda: defaultdict(float))
+            for k in range(d, d + days):
+                if k not in day_buckets:
+                    continue
+                for user, genres in day_buckets[k].items():
+                    for genre, w in genres.items():
+                        window_users[user][genre] += w
+
+            label_ts = ts_start + d * DAY_IN_SEC
+            for user, genres in window_users.items():
+                total = sum(genres.values())
+                if total <= 0:
+                    continue
+                for genre, w in genres.items():
+                    write.writerow([label_ts, user, genre, w / total])
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Generate v2 sliding-window node labels for tgbn-genre."
+    )
+    parser.add_argument(
+        "--in",
+        dest="in_file",
+        default="tgb/datasets/tgbn_genre/tgbn-genre_edgelist.csv",
+        help="Path to input tgbn-genre edgelist CSV (unix timestamps)",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_file",
+        default="tgb/datasets/tgbn_genre/tgbn-genre_node_labels_v2.csv",
+        help="Path to output v2 node labels CSV",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Sliding window length in days (default: 7)",
+    )
+    args = parser.parse_args()
+    generate_aggregate_labels_from_edgelist(args.in_file, args.out_file, days=args.days)
+
+
 if __name__ == "__main__":
-    #! generate the list of genres by frequency
-    # get_genre_list("/mnt/c/Users/sheny/Desktop/TGB/tgb/datasets/lastfmGenre/dataset.csv")
-    # genre_dict = load_genre_dict("/mnt/c/Users/sheny/Desktop/TGB/tgb/datasets/lastfmGenre/genre_list.csv")
-
-    #! find similar genres
-    # find_unique_genres("genre_list_1000.csv",threshold= 0.8)
-
-    #! filter edgelist with genres to keep
-    # genres_dict = load_genre_dict("genre_list_1000.csv")
-    # filter_genre_edgelist("dataset.csv", genres_dict)
-
-    #! generate the daily node labels
-    # generate_daily_node_labels("lastfm_edgelist_clean.csv")
-
-    # generate_daily_node_labels("/mnt/c/Users/sheny/Desktop/TGB/tgb/datasets/lastfmGenre/dataset.csv")
-    # load_node_labels("/mnt/c/Users/sheny/Desktop/TGB/tgb/datasets/lastfmGenre/daily_labels.csv")
-
-    # #! generate normalized weekly node labels
-    # generate_aggregate_labels("daily_labels.csv", days=7)\
-
-    # """
-    # sort edgelist by time for lastfm dataset
-    # """
-    # fname = "../datasets/lastfmGenre/lastfm_edgelist_clean.csv"
-    # outname = '../datasets/lastfmGenre/sorted_lastfm_edgelist.csv'
-    # sort_edgelist(fname,
-    #               outname = outname)
-
-    # """
-    # sort node labels by time for lastfm dataset
-    # """
-    # fname = "../datasets/lastfmGenre/7days_labels.csv"
-    # outname = '../datasets/lastfmGenre/sorted_7days_node_labels.csv'
-    # sort_node_labels(fname,
-    #                  outname)
-
-    # #! convert from date to ts
-    # convert_ts_unix("lastfmgenre_node_labels_datetime.csv",
-    #                 "lastfmgenre_node_labels.csv")
-    convert_ts_edgelist("lastfmgenre_edgelist.csv", "lastfmgenre_edgelist_ts.csv")
+    main()

@@ -395,130 +395,91 @@ def sort_edgelist_by_time(fname, outname):
 #! aggregate node labels
 def generate_aggregate_labels(fname: str, outname: str, days: int = 7):
     """
-    aggregate the genres over a number of days,  as specified by days
-    prediction should always be at the first second of the day
-    #! daily labels are always shifted by 1 day
-    """
+    Generate v2 sliding-window node labels over a full `days`-day horizon
+    [ts, ts + days * 86400) stepped by 1 day.
 
-    ts_prev = 0
+    Each label emitted at timestamp `ts_d = ts_start + d * DAY_IN_SEC`
+    aggregates all edges in `[ts_d, ts_d + days * DAY_IN_SEC)` per user and
+    normalizes weights to sum to 1.
+    """
+    from collections import defaultdict
 
     DAY_IN_SEC = 86400
-    timespan = days * DAY_IN_SEC
+    day_buckets = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    ts_start = None
+    max_day = 0
 
-    user_dict = {}
+    with open(fname, "r") as csv_file:
+        csv_reader = csv.reader(csv_file, delimiter=",")
+        next(csv_reader, None)  # skip header
+        for row in csv_reader:
+            ts = int(float(row[0]))
+            user = row[1]
+            item = row[2]
+            w = float(row[3])
+            if w <= 0:
+                continue
+            if ts_start is None:
+                ts_start = ts
+            day_idx = (ts - ts_start) // DAY_IN_SEC
+            if day_idx > max_day:
+                max_day = day_idx
+            day_buckets[day_idx][user][item] += w
 
-    # ts, src, subreddit, num_words, score
-    with open(outname, "w") as outf:
+    with open(outname, "w", newline="") as outf:
         write = csv.writer(outf)
-        fields = ["ts", "user_address", "token_address", "weight"] #["ts", "user", "subreddit", "weight"]
+        fields = ["ts", "user_address", "token_address", "weight"]
         write.writerow(fields)
 
-        with open(fname, "r") as csv_file:
-            csv_reader = csv.reader(csv_file, delimiter=",")
-            line_count = 0
-            # ts, src, subreddit, num_words, score
-            for row in csv_reader:
-                if line_count == 0:
-                    line_count += 1
-                else:
-                    ts = float(row[0])
-                    ts = int(ts)
-                    user = row[1]
-                    item = row[2]
-                    w = float(row[3])
-                    if (w == 0):
-                        print (row)
+        if ts_start is None:
+            return
 
-                    if line_count == 1:
-                        ts_prev = ts
+        for d in range(0, max_day - days + 2):
+            window_users = defaultdict(lambda: defaultdict(float))
+            for k in range(d, d + days):
+                if k not in day_buckets:
+                    continue
+                for user, items in day_buckets[k].items():
+                    for item, w in items.items():
+                        window_users[user][item] += w
 
-                    if (ts - ts_prev) > timespan:
-                        for user in user_dict:
-                            total = sum(user_dict[user].values())
-                            item_dict = {
-                                k: v / total for k, v in user_dict[user].items()
-                            }
-                            for item, w in item_dict.items():
-                                write.writerow(
-                                    [ts_prev + DAY_IN_SEC, user, item, w]
-                                )
-                        user_dict = {}
-                        ts_prev = ts_prev + DAY_IN_SEC  #! move label to the next day
-                    else:
-                        if user in user_dict:
-                            if item in user_dict[user]:
-                                user_dict[user][item] += w
-                            else:
-                                user_dict[user][item] = w
-                        else:
-                            user_dict[user] = {}
-                            user_dict[user][item] = w
-                    line_count += 1
+            label_ts = ts_start + d * DAY_IN_SEC
+            for user, items in window_users.items():
+                total = sum(items.values())
+                if total <= 0:
+                    continue
+                for item, w in items.items():
+                    write.writerow([label_ts, user, item, w / total])
 
 
 
 
 def main():
+    import argparse
 
-    """
-    processing token types
-    """
-    # fname = "ERC20_token_network.csv"
-    # #analyze_token_frequency(fname)
-
-    # token_file = "token_list.csv"
-    # outname = "filtered_token_edgelist.csv"
-
-    #! filter by token frequency
-    # filter_edgelist(token_file, fname, outname)
-    # #print_csv(fname)
-    # #analyze_csv(fname)
-
-    """
-    processing node dict
-    """
-    # fname = "filtered_token_edgelist.csv"
-    # #! filter by node frequency
-    # node_dict = count_node_freq(fname, filter_size=100)
-    # store_node_list(node_dict, "node_list.csv")
-    # #store_token_address(node_dict, "node_list.csv", topk=0)
-
-    # outname = "tgbl-token-edgelist_100.csv"
-    # filter_by_node(node_dict, fname, outname)
-    # analyze_token_frequency('tgbl-token-edgelist_100.csv')
-
-
-    #! converting user-user graph to user-token bipartite graph
-    # out_name = "tgbl-token_edgelist.csv"
-    # node_dict = load_node_dict("node_list.csv")
-    # to_bipartite('tgbl-token-edgelist_100.csv', out_name, node_dict)
-    # analyze_csv(out_name)
-
-
-    #! convert datetime to seconds
-    #convert_2_sec("tgbl-token_edgelist_old.csv", "tgbn-token_edgelist.csv")
-
-
-    #! sort the timestamps in the edgelist
-    # fname = "tgbn-token_edgelist.csv"
-    # outname = "tgbn-token_edgelist_sorted.csv"
-    # sort_edgelist_by_time(fname, outname)
-
-
-
-    #! generate node labels
-    edgefile = "tgbn-token_edgelist.csv"
-    outfile = "tgbn-token_node_labels.csv"
-    days = 7
-    generate_aggregate_labels(edgefile, outfile, days=days)
-
-
-
-
-
-    
-
-
+    parser = argparse.ArgumentParser(
+        description="Generate v2 sliding-window node labels for tgbn-token."
+    )
+    parser.add_argument(
+        "--in",
+        dest="in_file",
+        default="tgb/datasets/tgbn_token/tgbn-token_edgelist.csv",
+        help="Path to input tgbn-token edgelist CSV",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_file",
+        default="tgb/datasets/tgbn_token/tgbn-token_node_labels_v2.csv",
+        help="Path to output v2 node labels CSV",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Sliding window length in days (default: 7)",
+    )
+    args = parser.parse_args()
+    generate_aggregate_labels(args.in_file, args.out_file, days=args.days)
 
 
 if __name__ == "__main__":

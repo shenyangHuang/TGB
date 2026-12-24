@@ -228,109 +228,87 @@ def generate_daily_node_labels(
 #! note that the edgelist are not sorted by users then by time, should keep multiple users when aggregating
 def generate_aggregate_labels(fname: str, outname: str, days: int = 7):
     """
-    aggregate the genres over a number of days,  as specified by days
-    prediction should always be at the first second of the day
-    #! daily labels are always shifted by 1 day
-    """
+    Generate v2 sliding-window node labels over a full `days`-day horizon
+    [ts, ts + days * 86400) stepped by 1 day.
 
-    ts_prev = 0
+    Each label emitted at timestamp `ts_d = ts_start + d * DAY_IN_SEC`
+    aggregates all edges in `[ts_d, ts_d + days * DAY_IN_SEC)` per user and
+    normalizes weights to sum to 1.
+    """
+    from collections import defaultdict
 
     DAY_IN_SEC = 86400
-    timespan = days * DAY_IN_SEC
+    day_buckets = defaultdict(lambda: defaultdict(lambda: defaultdict(float)))
+    ts_start = None
+    max_day = 0
 
-    user_dict = {}
+    with open(fname, "r") as csv_file:
+        csv_reader = csv.reader(csv_file, delimiter=",")
+        next(csv_reader, None)  # skip header
+        for row in csv_reader:
+            ts = int(row[0])
+            user = row[1]
+            subreddit = row[2]
+            w = float(row[3])
+            if ts_start is None:
+                ts_start = ts
+            day_idx = (ts - ts_start) // DAY_IN_SEC
+            if day_idx > max_day:
+                max_day = day_idx
+            day_buckets[day_idx][user][subreddit] += w
 
-    # ts, src, subreddit, num_words, score
-    with open(outname, "w") as outf:
+    with open(outname, "w", newline="") as outf:
         write = csv.writer(outf)
         fields = ["ts", "user", "subreddit", "weight"]
         write.writerow(fields)
 
-        with open(fname, "r") as csv_file:
-            csv_reader = csv.reader(csv_file, delimiter=",")
-            line_count = 0
-            # ts, src, subreddit, num_words, score
-            for row in csv_reader:
-                if line_count == 0:
-                    line_count += 1
-                else:
-                    ts = int(row[0])
-                    user = row[1]
-                    subreddit = row[2]
-                    w = int(row[3])
-                    if line_count == 1:
-                        ts_prev = ts
+        if ts_start is None:
+            return
 
-                    if (ts - ts_prev) > timespan:
-                        for user in user_dict:
-                            total = sum(user_dict[user].values())
-                            subreddit_dict = {
-                                k: v / total for k, v in user_dict[user].items()
-                            }
-                            for subreddit, w in subreddit_dict.items():
-                                write.writerow(
-                                    [ts_prev + DAY_IN_SEC, user, subreddit, w]
-                                )
-                        user_dict = {}
-                        ts_prev = ts_prev + DAY_IN_SEC  #! move label to the next day
-                    else:
-                        if user in user_dict:
-                            if subreddit in user_dict[user]:
-                                user_dict[user][subreddit] += w
-                            else:
-                                user_dict[user][subreddit] = w
-                        else:
-                            user_dict[user] = {}
-                            user_dict[user][subreddit] = w
-                    line_count += 1
+        for d in range(0, max_day - days + 2):
+            window_users = defaultdict(lambda: defaultdict(float))
+            for k in range(d, d + days):
+                if k not in day_buckets:
+                    continue
+                for user, subs in day_buckets[k].items():
+                    for subreddit, w in subs.items():
+                        window_users[user][subreddit] += w
+
+            label_ts = ts_start + d * DAY_IN_SEC
+            for user, subs in window_users.items():
+                total = sum(subs.values())
+                if total <= 0:
+                    continue
+                for subreddit, w in subs.items():
+                    write.writerow([label_ts, user, subreddit, w / total])
 
 
 def main():
-    # #? see redditcomments.py for the extraction from the raw files
+    import argparse
 
-    #! combine edgelist and edge feat file check if the edge_id matches
-    # edgefname = "redditcomments_edgelist_2008_2010.csv"
-    # featfname = "redditcomments_edgefeat_2008_2010.csv"
-    # outname = "subreddits_edgelist.csv"
-    # combine_edgelist_edgefeat2subreddits(edgefname, featfname, outname)
-
-    #! remove all edges missing user
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_edgelist_filtered.csv"
-    # remove_missing_user(fname,
-    #                     outname)
-
-    #! should clean subreddits first, frequency count of reddits
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_edgelist_filter.csv"
-    # subreddit_count, node_count = filter_subreddits(fname)
-    # threshold = 1000 #200 #100
-    # clean_edgelist_reddits(fname, subreddit_count, outname, threshold=threshold)
-
-
-    #! filter out nodes with low frequency frequency count of nodes
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_edgelist_clean.csv"
-    # subreddit_count, node_count = filter_subreddits(fname)
-    # threshold = 1000
-    # clean_edgelist(fname, node_count, outname, threshold=threshold)
-    # print ("finish cleaning")
-
-    #! generate aggregate labels, the label for each day is shifted by 1 day as it uses the edges from today
-    # fname = "subreddits_edgelist.csv"
-    # outname = "subreddits_node_labels.csv"
-    # generate_aggregate_labels(fname, outname, days=7)
-
-    #! analyze the extracted csv
-    fname = "subreddits_edgelist.csv"
-    analyze_csv(fname)
-
-
-    
-    # #! generate daily node labels
-    # outname = 'subreddits_daily_labels.csv'
-    # fname = "subreddits_edgelist.csv"
-    # generate_daily_node_labels(fname,outname)
+    parser = argparse.ArgumentParser(
+        description="Generate v2 sliding-window node labels for tgbn-reddit."
+    )
+    parser.add_argument(
+        "--in",
+        dest="in_file",
+        default="tgb/datasets/tgbn_reddit/tgbn-reddit_edgelist.csv",
+        help="Path to input tgbn-reddit edgelist CSV",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_file",
+        default="tgb/datasets/tgbn_reddit/tgbn-reddit_node_labels_v2.csv",
+        help="Path to output v2 node labels CSV",
+    )
+    parser.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Sliding window length in days (default: 7)",
+    )
+    args = parser.parse_args()
+    generate_aggregate_labels(args.in_file, args.out_file, days=args.days)
 
 
 if __name__ == "__main__":

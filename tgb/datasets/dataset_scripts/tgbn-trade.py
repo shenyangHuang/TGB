@@ -93,7 +93,10 @@ def normalize_edgelist(fname: str, outname: str):
 
 def generate_aggregate_labels(fname: str, outname: str):
     """
-    aggregate the node label for next year
+    Generate yearly node labels for tgbn-trade (label window = 1 year).
+    For each year `ts > ts_init`, the label at timestamp `ts` is the trade
+    distribution during year `ts`; models must only observe edges with `t < ts`
+    before predicting year `ts`.
     """
 
     ts_init = 1986
@@ -157,28 +160,25 @@ def check_sum_to_one(fname: str):
 
 
 def main():
-    #! should have the normalized version on the edgelist
+    import argparse
 
-    # #find the number of unique countries
-    # fname = "un_trade_edgelist.csv"
-    # count_unique_countries(fname)
-
-    #! normalize edgelist by row for each year
-    # fname = "un_trade_edgelist.csv"
-    # outname = "un_trade_edgelist_normalized.csv"
-    # normalize_edgelist(fname, outname)
-
-    #! find the node label for next year
-    # * the node labels are simply the edgelist in this case
-    # fname = "un_trade_edgelist.csv"
-    # outname = "un_trade_node_labels.csv"
-    # generate_aggregate_labels(fname, outname)
-
-
-    # #! check if all sums are correct
-    # fname = "un_trade_node_labels.csv"
-    # check_sum_to_one(fname)
-
+    parser = argparse.ArgumentParser(
+        description="Generate v2 yearly node labels for tgbn-trade."
+    )
+    parser.add_argument(
+        "--in",
+        dest="in_file",
+        default="tgb/datasets/tgbn_trade/tgbn-trade_edgelist.csv",
+        help="Path to input tgbn-trade edgelist CSV",
+    )
+    parser.add_argument(
+        "--out",
+        dest="out_file",
+        default="tgb/datasets/tgbn_trade/tgbn-trade_node_labels_v2.csv",
+        help="Path to output v2 node labels CSV",
+    )
+    args = parser.parse_args()
+    generate_aggregate_labels(args.in_file, args.out_file)
 
 
 if __name__ == "__main__":
