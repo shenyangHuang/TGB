@@ -26,7 +26,7 @@ def add_inverse_quadruples(df: pd.DataFrame) -> pd.DataFrame:
     weights = np.array(df["w"])
     edge_type = np.array(df["edge_type"])
 
-    num_rels = np.unique(edge_type).shape[0]
+    num_rels = int(edge_type.max()) + 1 if edge_type.size > 0 else 0
     inv_edge_type = edge_type + num_rels
 
     all_sources = np.concatenate([sources, destinations])
